@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -90,6 +92,26 @@ def _write_env(system: dict) -> None:
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _apply_to_config(system: dict) -> None:
+    """把刚保存的系统配置同步到运行中的 config，无需重启即可生效。"""
+    for field, env_key in SYSTEM_ENV_MAP.items():
+        if field not in system:
+            continue
+        value = system[field]
+        if env_key == "SMTP_PORT":
+            config.SMTP_PORT = int(value)
+        elif env_key == "SMTP_SSL":
+            config.SMTP_SSL = str(value).lower() == "true"
+        else:
+            setattr(config, env_key, str(value))
+
+    os.environ["HF_ENDPOINT"] = config.HF_ENDPOINT
+
+    from .. import llm
+
+    llm._llm_client = None
+
+
 @router.get("", response_model=SettingsResponse)
 def get_settings(db: Session = Depends(get_db)):
     return {"user": _read_user_settings(db), "system": _read_system_settings()}
@@ -108,5 +130,6 @@ def update_settings(payload: SettingsUpdate, db: Session = Depends(get_db)):
 
     if payload.system:
         _write_env(payload.system)
+        _apply_to_config(payload.system)
 
     return {"user": _read_user_settings(db), "system": _read_system_settings()}
